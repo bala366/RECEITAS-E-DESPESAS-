@@ -1,0 +1,87 @@
+name: Compilar Conta Certa IA Financas V003
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extrair projeto V003
+        run: |
+          mkdir -p "$RUNNER_TEMP/ccia"
+          unzip -q Conta_Certa_IA_Android_V003_GitHub.zip -d "$RUNNER_TEMP/ccia"
+          echo "PROJECT_DIR=$RUNNER_TEMP/ccia" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Preparar SDK Android
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "platform-tools"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Testar regras financeiras
+        run: |
+          cd "$PROJECT_DIR"
+          node tests/core.test.js
+
+      - name: Preparar assinatura opcional
+        env:
+          KEY_B64: ${{ secrets.CC_KEYSTORE_BASE64 }}
+          KEY_PASS: ${{ secrets.CC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ] && [ -n "$KEY_PASS" ]; then
+            printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/contacerta.jks"
+            echo "CC_KEYSTORE=$RUNNER_TEMP/contacerta.jks" >> "$GITHUB_ENV"
+            echo "CC_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          elif [ -n "$KEY_B64" ] || [ -n "$KEY_PASS" ]; then
+            echo 'Configure ambos os secrets de assinatura.'
+            exit 1
+          else
+            echo 'AVISO: assinatura de teste, pode mudar entre compilacoes.'
+          fi
+
+      - name: Compilar APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/compilacao.log"
+
+      - name: Verificar APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$APK"
+          cp "$APK" Conta_Certa_IA_Android_V003.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Conta_Certa_IA_Android_V003
+          path: Conta_Certa_IA_Android_V003.apk
+          if-no-files-found: error
+
+      - name: Salvar log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Log_Compilacao_V003
+          path: compilacao.log
+          if-no-files-found: ignore
